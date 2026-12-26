@@ -18,6 +18,7 @@ if (part === 'flow') {
 if (part === 'levels') for (const n of [5, 20, 27, 28, 33, 40]) { await open(n); for (let i = 0; i < 4; i++) { await move(); await wait(500); } await shot('lv' + n); }
 if (part === 'fx') { await open(3);
   for (const [k, a, c] of [['beamlantern', 'ln', 'bh'], ['prismbeam', 'pr', 'bv'], ['firefly', 'ff', 'ln'], ['nova', 'pr', 'pr']]) { await p.evaluate((a, c) => { const b = __game.view.board; b.moves = 30; b.goals[0].n = 900; for (const [i, k] of [[3, a], [4, c]]) { const q = b.at(i, 4).p; q.k = k; q.col = -1; q.born = -1; } b.swap(3, 4, 1, 0); }, a, c); for (let i = 0; i < 4; i++) { await wait(200); await shot(`fx_${k}${i}`); } await p.waitForFunction(() => !__game.view.board.busy(), { timeout: 9000 }); }
+  await p.evaluate(() => __game.view.handle({ t: 'won' })); await wait(650); await shot('fx_won');
 }
 if (part === 'ui') { await open(3);
   await p.evaluate(() => { const b = __game.view.board; b.moves = 0; }); await p.waitForSelector('.more', { timeout: 5000 }); await wait(450); await shot('lose'); await p.tap('.more'); await wait(300); const m = await p.$eval('#moves', (e) => e.textContent); if (m !== '5') errs.push('+5 lépés: ' + m);

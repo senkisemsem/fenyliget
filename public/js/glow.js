@@ -1,0 +1,15 @@
+// Előre megrajzolt, színenként gyorsítótárazott fényképek: a játék ezeket csak összeadva kirajzolja, így a ragyogás telefonon is olcsó.
+const cache = {}, rgba = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, '0');
+const DRAW = {
+  soft: [128, (x, z, c) => { const g = x.createRadialGradient(z, z, 0, z, z, z); for (const [p, q] of [[0, '#ffffffe6'], [0.07, '#ffffffb0'], [0.15, rgba(c, 0.72)], [0.36, rgba(c, 0.34)], [0.62, rgba(c, 0.11)], [0.82, rgba(c, 0.03)], [1, rgba(c, 0)]]) g.addColorStop(p, q); x.fillStyle = g; x.fillRect(0, 0, z * 2, z * 2); }],
+  ring: [256, (x, z, c) => { const g = x.createRadialGradient(z, z, 0, z, z, z); for (const [p, a] of [[0, 0], [0.45, 0.03], [0.7, 0.2], [0.8, 0.6]]) g.addColorStop(p, rgba(c, a)); g.addColorStop(0.85, '#ffffff'); g.addColorStop(0.89, rgba(c, 0.7)); g.addColorStop(1, rgba(c, 0)); x.fillStyle = g; x.fillRect(0, 0, z * 2, z * 2); }],
+  wave: [512, (x, z, c) => { const g = x.createRadialGradient(z, z, 0, z, z, z); for (const [p, a] of [[0.8, 0], [0.92, 0.16], [0.955, 0.8], [0.965, 1], [0.975, 0.7], [1, 0]]) g.addColorStop(p, rgba(c, a)); x.fillStyle = g; x.fillRect(0, 0, z * 2, z * 2); }],
+  star: [160, (x, z, c) => { const s = tex('soft', c); x.globalCompositeOperation = 'lighter'; for (const [a, l, w] of [[0, 1, 0.09], [Math.PI / 2, 1, 0.09], [Math.PI / 4, 0.5, 0.07], [-Math.PI / 4, 0.5, 0.07], [0, 0.34, 0.34]]) { x.save(); x.translate(z, z); x.rotate(a); x.drawImage(s, -z * l, -z * w, z * l * 2, z * w * 2); x.restore(); } }],
+  rays: [256, (x, z, c) => { const g = x.createRadialGradient(z, z, 0, z, z, z); g.addColorStop(0, rgba(c, 0.95)); g.addColorStop(0.35, rgba(c, 0.5)); g.addColorStop(1, rgba(c, 0)); x.fillStyle = g; for (let i = 0; i < 14; i++) { const a = i / 14 * 6.283 + Math.sin(i * 7.3) * 0.13, w = 0.05 + 0.05 * Math.abs(Math.sin(i * 3.1)), l = z * (0.68 + 0.32 * Math.abs(Math.cos(i * 2.3))); for (const k of [1, 0.5]) { x.globalAlpha = 0.5; x.beginPath(); x.moveTo(z, z); x.lineTo(z + Math.cos(a - w * k) * l, z + Math.sin(a - w * k) * l); x.lineTo(z + Math.cos(a + w * k) * l, z + Math.sin(a + w * k) * l); x.fill(); } } }],
+  bar: [128, (x, z, c) => { const g = x.createLinearGradient(0, 0, 0, z * 2); for (const [p, q] of [[0, rgba(c, 0)], [0.2, rgba(c, 0.1)], [0.36, rgba(c, 0.45)], [0.45, rgba(c, 0.95)], [0.5, '#ffffff'], [0.55, rgba(c, 0.95)], [0.64, rgba(c, 0.45)], [0.8, rgba(c, 0.1)], [1, rgba(c, 0)]]) g.addColorStop(p, q); x.fillStyle = g; x.fillRect(0, 0, z * 2, z * 2); const m = x.createLinearGradient(0, 0, z * 2, 0); m.addColorStop(0, '#0000'); m.addColorStop(0.1, '#000'); m.addColorStop(0.9, '#000'); m.addColorStop(1, '#0000'); x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, z * 2, z * 2); }],
+};
+export function tex(kind, color) {
+  const key = kind + color; if (cache[key]) return cache[key];
+  const [n, f] = DRAW[kind], c = document.createElement('canvas'); c.width = c.height = n; f(c.getContext('2d'), n / 2, color); return (cache[key] = c);
+}
+export const glow = (color) => tex('soft', color);

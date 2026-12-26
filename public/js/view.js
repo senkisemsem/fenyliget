@@ -2,6 +2,7 @@
 import { Board, isSpecial, BEAM_STEP } from './core.js';
 import { KINDS } from './levels.js';
 import { play } from './audio.js';
+import { glow, tex } from './glow.js';
 
 export const IMG = {};
 const NAMES = ['berry', 'dew', 'clover', 'moon', 'mushroom', 'pumpkin', 'beam', 'lantern', 'firefly', 'prism', 'acorn', 'bark1', 'bark2', 'bark3', 'stone1', 'stone2', 'hive', 'honey', 'web', 'moss1', 'moss2', 'star'];
@@ -12,11 +13,8 @@ export const goalIcon = (type, kinds) => type[0] === 'c' ? KINDS[kinds[+type[1]]
 const E = { out: (t) => 1 - (1 - t) ** 3, inOut: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2), back: (t) => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2 };
 const clamp = (t) => Math.max(0, Math.min(1, t));
 
-const glowCache = {};
-function glow(color) {
-  if (!glowCache[color]) { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, '#fff'); g.addColorStop(0.22, color); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.globalAlpha = 0.95; x.fillRect(0, 0, 64, 64); glowCache[color] = c; }
-  return glowCache[color];
-}
+const RAINBOW = ['#ff5c8a', '#ffa040', '#ffd84a', '#6bf07a', '#5cc8ff', '#c07aff'];
+const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Androidon beljebb húzzuk a táblát, hogy a szélső figurák a rendszer „vissza” sávján kívül essenek; iOS-en marad a teljes szélesség.
 const SIDE = /Android/.test(navigator.userAgent) ? 48 : 18;
@@ -24,14 +22,15 @@ export class View {
   constructor(canvas, stage, hooks) {
     this.cv = canvas; this.x = canvas.getContext('2d'); this.stage = stage; this.hooks = hooks;
     this.board = null; this.parts = []; this.fx = []; this.dying = []; this.fly = []; this.words = [];
-    this.shake = 0; this.t = 0; this.tool = null; this.speed = 1;
+    this.later = []; this.dims = []; this.q = 1; this.slow = 0; this.shake = 0; this.t = 0; this.tool = null; this.speed = 1;
     this.input(); addEventListener('resize', () => this.layout());
     new ResizeObserver(() => this.layout()).observe(stage);
     this.frame = this.frame.bind(this);
   }
   start(level) {
     this.level = level; this.board = new Board(level); this.kinds = level.kinds;
-    this.parts = []; this.fx = []; this.dying = []; this.fly = []; this.words = []; this.shake = 0; this.sel = null; this.drag = null; this.tool = null; this.hint = null; this.idle = 0; this.speed = 1; this.ended = false;
+    this.parts = []; this.fx = []; this.dying = []; this.fly = []; this.words = []; this.later = []; this.dims = []; this.shake = 0; this.sel = null; this.drag = null; this.tool = null; this.hint = null; this.idle = 0; this.speed = 1; this.ended = false;
+    for (const c of [...Object.values(HUE), '#ffb040', '#6fe0ff', '#d4ff5a', '#ffe27a']) for (const k of ['soft', 'ring', 'star', 'wave']) tex(k, c); for (const c of ['#ffb040', '#ffe27a', '#ff8af0']) tex('rays', c); tex('bar', '#2f9dff'); // előre, hogy játék közben ne akadjon
     this.intro = this.t; this.layout();
     if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(this.frame); }
   }
@@ -104,6 +103,19 @@ export class View {
 
   // ---- Hatások ----
   burst(x, y, color, n, sp = 1, size = 1) { if (this.parts.length > 420) n = Math.ceil(n / 3); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, v = (40 + Math.random() * 170) * sp; this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 50 * sp, l: 0, m: 0.35 + Math.random() * 0.4, s: (5 + Math.random() * 9) * size, color, g: 260 }); } }
+  // Hosszúkás, a mozgás irányába nyúló szikrák
+  sparks(x, y, color, n, sp = 1, len = 1) { if (this.parts.length > 380) n = n / 3; n = Math.ceil(n * this.q); const a0 = Math.random() * 6.283; for (let i = 0; i < n; i++) { const a = a0 + (i + Math.random() * 0.8) / n * 6.283, v = (130 + Math.random() * 230) * sp; this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, l: 0, m: 0.28 + Math.random() * 0.3, s: 4 + Math.random() * 3, color, g: 190, st: len }); } }
+  // Lassan szálló, pislákoló csillámok
+  twinkle(x, y, color, n, rad = 1) { if (this.parts.length > 380) return; n = Math.ceil(n * this.q); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, d = Math.random() * rad * this.s; this.parts.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, vx: Math.cos(a) * 26, vy: Math.sin(a) * 26 - 16, l: -Math.random() * 0.15, m: 0.5 + Math.random() * 0.5, s: this.s * (0.3 + Math.random() * 0.4), color, g: 24, tw: Math.random() * 6 }); } }
+  // Egy növekvő, elhalványuló fénykép: r0→r1 sugár, a = erősség, vr = forgás, wait = késleltetés
+  lit(k, color, x, y, r0, r1, d, a = 1, vr = 0, wait = 0) { this.fx.push({ k: 'lit', tex: tex(k, color), x, y, r0, r1, d, a, vr, rot: vr ? Math.random() * 6 : 0, t0: this.t + wait }); }
+  dim(a, d) { this.dims.push({ a, d, t0: this.t }); }
+  pop(x, y, color, k = 1) { const s = this.s; this.lit('soft', color, x, y, s * 0.6 * k, s * 1.35 * k, 0.34, 0.95); this.lit('ring', color, x, y, s * 0.25 * k, s * 0.95 * k, 0.36, 0.75); this.lit('star', color, x, y, s * 1.15 * k, s * 0.35 * k, 0.3, 0.9, 1.5); }
+  boom(x, y, R, color, hot) {
+    const s = this.s; this.lit('soft', '#ffffff', x, y, s * 0.9, s * 1.6, 0.16, 0.9); this.lit('soft', color, x, y, R * 0.6, R * 1.75, 0.6, 0.95); this.lit('soft', hot, x, y, s, s * 2.2, 0.42, 0.9);
+    this.lit('rays', color, x, y, R * 0.7, R * 1.9, 0.6, 0.85, 0.9); this.lit('wave', color, x, y, s * 0.4, R * 1.35, 0.5, 1); this.lit('wave', hot, x, y, s * 0.2, R * 0.95, 0.5, 0.7, 0, 0.07);
+    this.sparks(x, y, hot, 20, R / s * 0.75, 1.5); this.sparks(x, y, color, 14, R / s * 0.5, 1); this.twinkle(x, y, hot, 9, R / s);
+  }
   chips(x, y, cols, n) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, v = 70 + Math.random() * 190; this.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 130, l: 0, m: 0.5 + Math.random() * 0.35, s: 4 + Math.random() * 7, color: cols[i % cols.length], g: 900, chip: 1, a, va: (Math.random() - 0.5) * 18 }); } }
   word(text, big) { this.words.push({ text, t0: this.t, big }); }
   buzz(ms) { if (this.hooks.vibrate() && navigator.vibrate) navigator.vibrate(ms); }
@@ -120,32 +132,32 @@ export class View {
       case 'nudge': e.p._n = { t: this.t, dc: e.dc, dr: e.dr }; play('bad'); break;
       case 'match': {
         play('match', e.combo); this.buzz(8);
-        if (!e.make) for (const i of e.cells) this.fx.push({ k: 'pop', x: this.px(i % this.board.w), y: this.py((i / this.board.w) | 0), t0: this.t, d: 0.3, color: HUE[KINDS[this.kinds[e.col]]] });
+        if (!e.make) for (const i of e.cells) this.pop(this.px(i % this.board.w), this.py((i / this.board.w) | 0), HUE[KINDS[this.kinds[e.col]]], 1 + Math.min(e.combo || 0, 8) * 0.05);
         if ([4, 6, 8, 11].includes(e.combo)) this.word({ 4: 'Szép!', 6: 'Ragyogó!', 8: 'Káprázatos!', 11: 'Tündöklő!' }[e.combo], e.combo > 6); break;
       }
       case 'die': {
         e.p._d = this.t; this.dying.push(e); const x = this.px(e.p.x), y = this.py(e.p.y);
-        if (e.how === 'pop' && e.p.k === 'n') this.burst(x, y, HUE[KINDS[this.kinds[e.p.col]]], 6);
+        if (e.p.k === 'n') { const col = HUE[KINDS[this.kinds[e.p.col]]]; if (e.how === 'pop') { this.burst(x, y, col, 4); this.sparks(x, y, col, 5); this.twinkle(x, y, col, 1, 0.4); } else if (e.how === 'fire') { this.lit('soft', col, x, y, this.s * 0.7, this.s * 1.1, 0.4, 0.8); this.lit('star', col, x, y, this.s * 0.8, this.s * 0.3, 0.32, 0.6, 1.5); this.sparks(x, y, col, 5, 1.1); } }
         break;
       }
-      case 'make': e.p._m = this.t; play('make'); this.fx.push({ k: 'pop', x: this.px(e.p.c), y: this.py(e.p.r), t0: this.t, d: 0.45, color: '#fff0a0', big: 1 }); this.burst(this.px(e.p.c), this.py(e.p.r), '#ffe27a', 8); break;
+      case 'make': e.p._m = this.t; play('make'); { const x = this.px(e.p.c), y = this.py(e.p.r); this.pop(x, y, '#ffe27a', 1.7); this.lit('rays', '#ffe27a', x, y, this.s * 0.8, this.s * 1.9, 0.7, 0.9, 1.4); this.sparks(x, y, '#ffe27a', 10); this.twinkle(x, y, '#ffe27a', 5, 0.8); } break;
       case 'land': e.p._l = this.t; e.p._v = Math.min(1, e.v / 13); play('land'); break;
       case 'goal': this.toGoal(e.type, e.c, e.r); break;
       case 'moss': play('moss'); this.burst(X, Y, e.left ? '#50f0c0' : '#9cf07a', 9, 0.8); break;
       case 'web': play('web'); this.burst(X, Y, '#e8f0ff', 10, 0.8, 0.7); break;
       case 'hive': play('honey'); this.board.at(e.c, e.r)._h = this.t; this.burst(X, Y, '#ffc040', 6); break;
       case 'break': play(e.type === 'stone' ? 'stone' : 'wood'); this.board.at(e.c, e.r)._h = this.t; this.chips(X, Y, e.type === 'stone' ? ['#9aa6cc', '#6d789e', '#7ce8ff'] : e.type === 'hive' ? ['#ffc94a', '#e88a10'] : ['#c4824a', '#8a5228', '#e0a468'], 10); this.buzz(10); break;
-      case 'beam': play('beam'); this.buzz(18); this.shake = Math.max(this.shake, 4); this.fx.push({ k: 'beam', c: e.c, r: e.r, h: e.horiz, t0: this.t, d: 0.62 }); break;
-      case 'blast': play('blast'); this.buzz(35); this.shake = Math.max(this.shake, 5 + e.rad * 2); this.fx.push({ k: 'blast', x: X, y: Y, t0: this.t, d: 0.5, R: (e.rad + 0.9) * this.s }); this.burst(X, Y, '#ffb040', 26, 2, 1.4); break;
+      case 'beam': play('beam'); this.buzz(18); this.shake = Math.max(this.shake, 5); this.lit('star', '#6fe0ff', X, Y, this.s * 1.2, this.s * 2.2, 0.35, 0.8, 0.6); this.lit('wave', '#6fe0ff', X, Y, this.s * 0.3, this.s * 1.5, 0.4, 0.9); this.fx.push({ k: 'beam', c: e.c, r: e.r, h: e.horiz, t0: this.t, d: 0.62 }); break;
+      case 'blast': play('blast'); this.buzz(35); this.shake = Math.max(this.shake, 6 + e.rad * 2); this.dim(0.3, 0.55); this.boom(X, Y, (e.rad + 0.8) * this.s, '#ff7a20', '#ffd060'); break;
       case 'fly': play('fly'); this.fx.push({ k: 'fly', x0: X, y0: Y, x1: this.px(e.tc), y1: this.py(e.tr), t0: this.t, d: e.dur, carry: e.carry, side: Math.random() < 0.5 ? -1 : 1 }); this.burst(X, Y, '#d4ff5a', 10); break;
-      case 'flyhit': this.shake = Math.max(this.shake, 3); this.burst(X, Y, '#d4ff5a', 14, 1.2); this.fx.push({ k: 'pop', x: X, y: Y, t0: this.t, d: 0.35, color: '#e2ff80', big: 1 }); break;
-      case 'prism': this.rayN = 0; this.fx.push({ k: 'prism', x: X, y: Y, t0: this.t, d: e.total + 0.1 }); break;
-      case 'ray': play('ray', this.rayN++); this.fx.push({ k: 'ray', x0: X, y0: Y, x1: this.px(e.tc), y1: this.py(e.tr), t0: this.t, d: 0.3, color: HUE[KINDS[this.kinds[e.col]]] }); { const p = this.board.at(e.tc, e.tr).p; if (p) p._r = this.t; } break;
-      case 'prismpop': play('prismpop'); this.buzz(40); this.shake = Math.max(this.shake, 8); break;
-      case 'nova': play('prismpop'); this.buzz(80); this.shake = 14; this.fx.push({ k: 'blast', x: X, y: Y, t0: this.t, d: 1.1, R: this.s * 13 }); break;
+      case 'flyhit': this.shake = Math.max(this.shake, 3); this.pop(X, Y, '#d4ff5a', 1.6); this.sparks(X, Y, '#d4ff5a', 14, 1.2); this.twinkle(X, Y, '#d4ff5a', 5, 0.9); break;
+      case 'prism': this.rayN = 0; this.dim(0.45, e.total + 0.5); this.fx.push({ k: 'prism', x: X, y: Y, t0: this.t, d: e.total + 0.1 }); break;
+      case 'ray': play('ray', this.rayN++); this.fx.push({ k: 'ray', x0: X, y0: Y, x1: this.px(e.tc), y1: this.py(e.tr), t0: this.t, d: 0.3, color: HUE[KINDS[this.kinds[e.col]]] }); { const p = this.board.at(e.tc, e.tr).p, col = HUE[KINDS[this.kinds[e.col]]], x = this.px(e.tc), y = this.py(e.tr); if (p) p._r = this.t; this.lit('star', col, x, y, this.s * 1.5, this.s * 0.6, 0.35, 1, 2); this.lit('soft', col, x, y, this.s * 0.8, this.s, 0.5, 0.8); this.sparks(x, y, col, 3, 0.8); } break;
+      case 'prismpop': play('prismpop'); this.buzz(40); this.shake = Math.max(this.shake, 9); RAINBOW.forEach((c, i) => this.lit('wave', c, X || this.W / 2, Y || this.H / 2, this.s * 0.5, this.s * (3 + i * 0.7), 0.6, 0.6, 0, i * 0.03)); break;
+      case 'nova': play('prismpop'); this.buzz(80); this.shake = 15; this.dim(0.55, 1.5); this.flash = 1; this.boom(X, Y, this.s * 4, '#c07aff', '#ffd0ff'); RAINBOW.forEach((c, i) => { this.lit('wave', c, X, Y, this.s * 0.5, this.s * 11, 1.1, 1, 0, i * 0.06); this.sparks(X, Y, c, 9, 2.6, 2); }); this.lit('rays', '#ff8af0', X, Y, this.s * 2, this.s * 10, 1.2, 0.9, 0.7); break;
       case 'hammer': this.fx.push({ k: 'hammer', x: X, y: Y, t0: this.t, d: 0.42 }); break;
       case 'shuffle': play('fly'); this.word('Keverés!'); for (const p of e.ps) p._s = { t: this.t, x: p.sx, y: p.sy }; break;
-      case 'won': this.word('Kész a liget!', true); play('win'); break;
+      case 'won': this.word('Kész a liget!', true); play('win'); for (let i = 0; i < 7; i++) this.later.push({ at: this.t + 0.1 + i * 0.17, f: () => { const c = RAINBOW[i % 6], x = this.W * (0.15 + Math.random() * 0.7), y = this.H * (0.18 + Math.random() * 0.45); this.pop(x, y, c, 2.2); this.sparks(x, y, c, 22, 1.3, 1.4); this.twinkle(x, y, '#ffe27a', 6, 1.6); } }); break;
       case 'move': this.hooks.moves(e.left); break;
       case 'done': case 'lost': this.ended = { how: e.t, t: this.t }; break;
     }
@@ -155,6 +167,8 @@ export class View {
     if (!this.running) return;
     requestAnimationFrame(this.frame);
     let dt = Math.min(0.05, (now - this.last) / 1000); this.last = now; if (this.paused || !this.board) return;
+    // Ha a telefon nem bírja, kevesebb részecskét szórunk.
+    this.slow += (Math.min(dt, 0.05) - this.slow) * 0.05; this.q = this.slow > 0.024 ? Math.max(0.35, this.q - dt) : Math.min(1, this.q + dt * 0.2);
     this.t += dt; const b = this.board, n = Math.max(1, Math.ceil(dt * this.speed / 0.0125));
     if (this.t - this.intro > 0.55) for (let i = 0; i < n; i++) { this.tryAct(); b.tick(dt * this.speed / n); if (b.ev.length) for (const e of b.ev.splice(0)) this.handle(e); }
     this.idle += dt; if (b.busy() || b.state !== 'play') { this.idle = 0; this.hint = null; } else if (this.idle > 5 && !this.hint) { const m = b.findMoves().sort((p, q) => q.s - p.s)[0]; if (m) this.hint = { ...m, t: this.t }; }
@@ -170,7 +184,7 @@ export class View {
     if (p._n) { const q = (t - p._n.t) / 0.2; if (q < 1) { const a = Math.sin(q * Math.PI) * s * 0.12; X += a * p._n.dc; Y += a * p._n.dr; } else p._n = null; }
     if (p.k === 'bv') rot = Math.PI / 2; else if (p.k === 'pr') rot = Math.sin(t * 1.6 + p.id) * 0.3;
     if (p.k === 'ff') { Y += Math.sin(t * 5 + p.id) * s * 0.035; rot = Math.sin(t * 3 + p.id) * 0.08; }
-    if (p.k !== 'n' && p.k !== 'sd') { const a = 1 + Math.sin(t * 4 + p.id) * 0.025; sx *= a; sy *= a; const g = glow({ bh: '#3fc8ff', bv: '#3fc8ff', ln: '#ff9a30', ff: '#c0ff40', pr: '#ff80f0' }[p.k]), R = s * (1.25 + Math.sin(t * 4 + p.id) * 0.1); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 0.42 * alpha; x.drawImage(g, X - R / 2, Y - R / 2, R, R); x.globalCompositeOperation = 'source-over'; }
+    if (p.k !== 'n' && p.k !== 'sd') { const a = 1 + Math.sin(t * 4 + p.id) * 0.025; sx *= a; sy *= a; const g = glow({ bh: '#3fc8ff', bv: '#3fc8ff', ln: '#ff9a30', ff: '#c0ff40', pr: '#ff80f0' }[p.k]), R = s * (1.7 + Math.sin(t * 4 + p.id) * 0.14); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 0.5 * alpha; x.drawImage(g, X - R / 2, Y - R / 2, R, R); x.globalCompositeOperation = 'source-over'; }
     x.globalAlpha = alpha; const w = s * 1.0;
     if (rot || ax) { x.save(); x.translate(X, Y); x.rotate(rot); x.drawImage(sp, -w * sx / 2, -w * sy / 2, w * sx, w * sy); x.restore(); } else x.drawImage(sp, X - w * sx / 2, Y - w * sy / 2, w * sx, w * sy);
     x.globalAlpha = 1;
@@ -205,31 +219,39 @@ export class View {
   }
 
   drawFx(x, dt) {
-    const { s, t } = this; x.globalCompositeOperation = 'lighter';
+    const { s, t } = this;
+    this.later = this.later.filter((q) => q.at > t || q.f());
+    // Nagy robbanásnál a tábla kissé elsötétül, így jobban világít a fény.
+    let dark = 0; this.dims = this.dims.filter((q) => { const u = (t - q.t0) / q.d; if (u < 1) dark = Math.max(dark, q.a * Math.min(1, u * 8, (1 - u) * 2.5)); return u < 1; }); if (dark) { x.globalAlpha = dark; x.fillStyle = '#0a0428'; x.fillRect(-30, -30, this.W + 60, this.H + 60); }
+    x.globalCompositeOperation = 'lighter'; if (this.flash > 0.02) { if (!CALM) { x.globalAlpha = this.flash * 0.4; x.fillStyle = '#ffd8ff'; x.fillRect(-30, -30, this.W + 60, this.H + 60); } this.flash *= Math.exp(-7 * dt); }
+    // Sok egyszerre égő fény összeadva fehérbe égne ki: ilyenkor egyenként halványabbak.
+    let lits = 0; for (const f of this.fx) if (f.k === 'lit' && f.t0 <= t) lits += f.a * (1 - (t - f.t0) / f.d); const ease = 1 / (1 + Math.max(0, lits - 7) * 0.075);
     this.fx = this.fx.filter((f) => {
       const u = (t - f.t0) / f.d; if (u >= 1) return false; if (u < 0) return true;
-      if (f.k === 'pop') { const R = s * (f.big ? 2.4 : 1.5) * (0.5 + E.out(u) * 0.6); x.globalAlpha = (1 - u) * 0.85; x.drawImage(glow(f.color), f.x - R / 2, f.y - R / 2, R, R); x.strokeStyle = f.color; x.lineWidth = 3 * (1 - u); x.globalAlpha = (1 - u) * 0.8; x.beginPath(); x.arc(f.x, f.y, R * 0.36, 0, 7); x.stroke(); }
+      if (f.k === 'lit') { const R = f.r0 + (f.r1 - f.r0) * E.out(u); x.globalAlpha = f.a * ease * (1 - u) ** 1.3; if (f.vr) { x.save(); x.translate(f.x, f.y); x.rotate(f.rot + f.vr * (t - f.t0)); x.drawImage(f.tex, -R, -R, R * 2, R * 2); x.restore(); } else x.drawImage(f.tex, f.x - R, f.y - R, R * 2, R * 2); }
       else if (f.k === 'beam') {
         const X = this.px(f.c), Y = this.py(f.r), lim = (f.h ? this.W : this.H), h = Math.min(lim, (t - f.t0) / BEAM_STEP * s), a = 1 - u; x.save(); x.translate(X, Y); if (!f.h) x.rotate(Math.PI / 2);
-        for (const [w, col, al] of [[0.95, '#1a7dff', 0.35], [0.5, '#4fd6ff', 0.65], [0.2, '#ffffff', 1]]) { const g = x.createLinearGradient(-h, 0, h, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.14, col); g.addColorStop(0.86, col); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.globalAlpha = al * a; const q = s * w * (0.35 + a * 0.65); x.beginPath(); x.ellipse(0, 0, h, q / 2, 0, 0, 7); x.fill(); }
-        x.globalAlpha = a; for (const d of [-1, 1]) { const R = s * 1.7; x.drawImage(glow('#6fe0ff'), d * h - R / 2, -R / 2, R, R); } x.restore(); if (h < lim && Math.random() < 0.8) for (const d of [-1, 1]) this.burst(X + (f.h ? d * h : 0), Y + (f.h ? 0 : d * h), '#8fe8ff', 1, 0.6);
-      } else if (f.k === 'blast') { const R = f.R * E.out(u); x.globalAlpha = (1 - u) ** 1.4; x.drawImage(glow('#ff8a20'), f.x - R * 1.25, f.y - R * 1.25, R * 2.5, R * 2.5); x.strokeStyle = '#ffe6a0'; x.lineWidth = s * 0.35 * (1 - u); x.beginPath(); x.arc(f.x, f.y, R, 0, 7); x.stroke(); }
-      else if (f.k === 'ray') { const mx = (f.x0 + f.x1) / 2 + (f.y1 - f.y0) * 0.18, my = (f.y0 + f.y1) / 2 - (f.x1 - f.x0) * 0.18; for (const [w, c] of [[9, f.color], [3, '#fff']]) { x.globalAlpha = (1 - u) * (w > 5 ? 0.6 : 1); x.strokeStyle = c; x.lineWidth = w * (1 - u * 0.6); x.lineCap = 'round'; x.beginPath(); x.moveTo(f.x0, f.y0); x.quadraticCurveTo(mx, my, f.x1, f.y1); x.stroke(); } const R = s * 1.5; x.drawImage(glow(f.color), f.x1 - R / 2, f.y1 - R / 2, R, R); }
-      else if (f.k === 'prism') { const R = s * (1.6 + Math.sin(t * 22) * 0.2 + u * 1.2); x.globalAlpha = 0.8; x.drawImage(glow('#ff8af0'), f.x - R / 2, f.y - R / 2, R, R); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.save(); x.translate(f.x, f.y); x.rotate(t * 9); const k = s * (1 + u * 0.3); x.drawImage(this.sprite('prism'), -k / 2, -k / 2, k, k); x.restore(); x.globalCompositeOperation = 'lighter'; }
+        const bar = tex('bar', '#2f9dff'), fl = 0.9 + Math.sin(t * 90) * 0.1; const m = Math.max(0.45, ease); for (const [w, al] of [[2.4, 0.4 * m], [1, 0.9 * m], [0.4, 1]]) { const q = s * w * (0.25 + a * 0.75) * fl; x.globalAlpha = al * a; x.drawImage(bar, -h, -q / 2, h * 2, q); }
+        x.globalAlpha = Math.min(1, a * 1.5) * m; for (const d of [-1, 1]) { const R = s * 1.15; x.drawImage(glow('#6fe0ff'), d * h - R, -R, R * 2, R * 2); x.drawImage(tex('star', '#6fe0ff'), d * h - R * 1.2, -R * 1.2, R * 2.4, R * 2.4); } x.restore(); if (h < lim && Math.random() < 0.7 * this.q) for (const d of [-1, 1]) this.sparks(X + (f.h ? d * h : 0), Y + (f.h ? 0 : d * h), '#6fe0ff', 1, 0.8);
+      } else if (f.k === 'ray') { // cikázó villám
+        const dx = f.x1 - f.x0, dy = f.y1 - f.y0, L = Math.hypot(dx, dy) || 1, N = Math.max(3, Math.round(L / (s * 0.55))), z = Math.floor(t * 28); x.lineJoin = x.lineCap = 'round'; x.beginPath(); x.moveTo(f.x0, f.y0); for (let i = 1; i <= N; i++) { const q = i / N, o = i === N ? 0 : Math.sin(i * 12.9 + z * 7.7 + f.x1) * s * 0.17 + Math.sin(q * Math.PI) * s * 0.35; x.lineTo(f.x0 + dx * q - dy / L * o, f.y0 + dy * q + dx / L * o); }
+        for (const [w, c, a] of [[0.34, f.color, 0.28], [0.15, f.color, 0.75], [0.055, '#fff', 1]]) { x.globalAlpha = (1 - u) * a; x.strokeStyle = c; x.lineWidth = s * w; x.stroke(); }
+      }
+      else if (f.k === 'prism') { const R = s * (1.5 + Math.sin(t * 22) * 0.15 + u * 0.9); x.globalAlpha = 0.9; x.drawImage(glow('#ff8af0'), f.x - R, f.y - R, R * 2, R * 2); for (const d of [1, -1]) { const Q = R * (d > 0 ? 1.7 : 1.25); x.save(); x.translate(f.x, f.y); x.rotate(t * 1.7 * d); x.globalAlpha = Math.min(1, u * 5) * 0.8; x.drawImage(tex('rays', d > 0 ? '#ff8af0' : '#ffe27a'), -Q, -Q, Q * 2, Q * 2); x.restore(); } x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.save(); x.translate(f.x, f.y); x.rotate(t * 9); const k = s * (1 + u * 0.3); x.drawImage(this.sprite('prism'), -k / 2, -k / 2, k, k); x.restore(); x.globalCompositeOperation = 'lighter'; }
       else if (f.k === 'fly') {
-        const e = E.inOut(u), dx = f.x1 - f.x0, dy = f.y1 - f.y0, L = Math.hypot(dx, dy) || 1, arc = Math.sin(e * Math.PI) * (40 + L * 0.28) * f.side, X = f.x0 + dx * e - (dy / L) * arc, Y = f.y0 + dy * e + (dx / L) * arc - Math.sin(e * Math.PI) * 24, k = s * (1 + Math.sin(e * Math.PI) * 0.45), R = k * 1.8;
-        x.globalAlpha = 0.8; x.drawImage(glow('#c8ff50'), X - R / 2, Y - R / 2, R, R); this.parts.push({ x: X, y: Y, vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30, l: 0, m: 0.45, s: 10, color: '#d4ff5a', g: 0 });
+        const e = E.inOut(u), dx = f.x1 - f.x0, dy = f.y1 - f.y0, L = Math.hypot(dx, dy) || 1, arc = Math.sin(e * Math.PI) * (40 + L * 0.28) * f.side, X = f.x0 + dx * e - (dy / L) * arc, Y = f.y0 + dy * e + (dx / L) * arc - Math.sin(e * Math.PI) * 24, k = s * (1 + Math.sin(e * Math.PI) * 0.45), R = k * 2.6;
+        x.globalAlpha = 0.8; x.drawImage(glow('#c8ff50'), X - R / 2, Y - R / 2, R, R); this.parts.push({ x: X, y: Y, vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30, l: 0, m: 0.5, s: 13, color: '#d4ff5a', g: 0 }); if (Math.random() < 0.35 * this.q) this.twinkle(X, Y, '#d4ff5a', 1, 0.25);
         x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; if (f.carry) { x.save(); x.translate(X, Y + k * 0.5); if (f.carry === 'bv') x.rotate(1.571); x.drawImage(this.sprite(SPR[f.carry]), -k * 0.35, -k * 0.35, k * 0.7, k * 0.7); x.restore(); } x.save(); x.translate(X, Y); x.rotate(Math.sin(t * 30) * 0.1 + dx / L * 0.4); x.scale(1, 1 + Math.sin(t * 60) * 0.05); x.drawImage(this.sprite('firefly'), -k / 2, -k / 2, k, k); x.restore(); x.globalCompositeOperation = 'lighter';
       } else if (f.k === 'hammer') { const a = u < 0.7 ? -1.1 * E.out(u / 0.7) + 0.2 : -0.9 + 1.5 * ((u - 0.7) / 0.3); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.save(); x.translate(f.x + s * 0.8, f.y + s * 0.8); x.rotate(a + 0.3); x.drawImage(document.querySelector('[data-tool=hammer] img'), -s * 1.5, -s * 1.7, s * 2, s * 2); x.restore(); x.globalCompositeOperation = 'lighter'; }
       return true;
     });
-    let chips = false; for (const p of this.parts) { p.l += dt; p.vy += p.g * dt; p.vx *= 1 - 1.8 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.chip) { chips = true; continue; } const q = 1 - p.l / p.m; if (q > 0) { x.globalAlpha = q; const z = p.s * (0.4 + q) * 1.6; x.drawImage(glow(p.color), p.x - z / 2, p.y - z / 2, z, z); } }
+    let chips = false; for (const p of this.parts) { p.l += dt; p.vy += p.g * dt; p.vx *= 1 - 1.8 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.chip) { chips = true; continue; } const q = 1 - p.l / p.m; if (q > 0 && p.l >= 0 && p.st) { const v = Math.hypot(p.vx, p.vy) || 1, L = Math.min(s * 1.1, v * 0.085) * p.st + p.s, w = p.s * (0.5 + q * 0.7), a = p.vx / v, b = p.vy / v; x.save(); x.transform(a, b, -b, a, p.x, p.y); x.globalAlpha = Math.min(1, q * 1.6); x.drawImage(glow(p.color), -L / 2, -w, L, w * 2); x.restore(); } else if (q > 0 && p.l >= 0 && p.tw !== undefined) { const z = p.s * (0.35 + 0.65 * Math.abs(Math.sin(t * 9 + p.tw))) * Math.min(1, q * 2); x.globalAlpha = Math.min(1, q * 2); x.drawImage(tex('star', p.color), p.x - z, p.y - z, z * 2, z * 2); } else if (q > 0 && p.l >= 0) { x.globalAlpha = q; const z = p.s * (0.4 + q) * 1.6; x.drawImage(glow(p.color), p.x - z / 2, p.y - z / 2, z, z); } }
     x.globalCompositeOperation = 'source-over'; if (chips) for (const p of this.parts) if (p.chip) { const q = 1 - p.l / p.m; if (q <= 0) continue; p.a += p.va * dt; x.globalAlpha = Math.min(1, q * 2); x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.color; x.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66); x.restore(); }
     x.globalAlpha = 1; this.parts = this.parts.filter((p) => p.l < p.m);
   }
   drawTop(x) {
     const { t, s } = this;
-    this.fly = this.fly.filter((f) => { const u = (t - f.t0) / f.d; if (u >= 1) { this.hooks.goal(f.type); play('collect', (this.cn = (this.cn || 0) + 1)); this.burst(f.x1, f.y1, '#fff0a0', 4, 0.6); return false; } if (u < 0) return true; const e = u * u * (3 - 2 * u), X = f.x0 + (f.x1 - f.x0) * e + Math.sin(e * Math.PI) * f.bend, Y = f.y0 + (f.y1 - f.y0) * e + Math.sin(e * Math.PI) * 26, k = s * ((1 + Math.sin(Math.min(1, u * 2) * Math.PI) * 0.3) * (1 - e) + f.k * e); x.drawImage(this.sprite(f.n), X - k / 2, Y - k / 2, k, k); return true; });
+    this.fly = this.fly.filter((f) => { const u = (t - f.t0) / f.d; if (u >= 1) { this.hooks.goal(f.type); play('collect', (this.cn = (this.cn || 0) + 1)); this.lit('star', '#ffe27a', f.x1, f.y1, s * 0.4, s * 0.95, 0.3, 0.9, 1.5); this.burst(f.x1, f.y1, '#ffe27a', 4, 0.6); return false; } if (u < 0) return true; const e = u * u * (3 - 2 * u), X = f.x0 + (f.x1 - f.x0) * e + Math.sin(e * Math.PI) * f.bend, Y = f.y0 + (f.y1 - f.y0) * e + Math.sin(e * Math.PI) * 26, k = s * ((1 + Math.sin(Math.min(1, u * 2) * Math.PI) * 0.3) * (1 - e) + f.k * e); if (Math.random() < 0.4 * this.q && this.parts.length < 300) this.parts.push({ x: X, y: Y, vx: 0, vy: 12, l: 0, m: 0.35, s: 9, color: '#ffe27a', g: 0 }); x.globalCompositeOperation = 'lighter'; x.globalAlpha = 0.55; x.drawImage(glow('#ffe27a'), X - k * 0.85, Y - k * 0.85, k * 1.7, k * 1.7); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.drawImage(this.sprite(f.n), X - k / 2, Y - k / 2, k, k); return true; });
     this.words = this.words.filter((w) => { const u = (t - w.t0) / (w.big ? 1.3 : 1); if (u >= 1) return false; const k = u < 0.25 ? E.back(u / 0.25) : 1, z = Math.min(this.W * 0.13, w.big ? 54 : 44); x.save(); x.globalAlpha = u > 0.7 ? (1 - u) / 0.3 : 1; x.translate(this.W / 2, this.oy + this.board.h * s * 0.42 - u * 30); x.scale(k, k); x.rotate(-0.04); x.font = `700 ${z}px Quicksand, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round'; x.lineWidth = z * 0.24; x.strokeStyle = '#5a1a7a'; x.strokeText(w.text, 0, 3); const g = x.createLinearGradient(0, -z / 2, 0, z / 2); g.addColorStop(0, '#fffbe0'); g.addColorStop(1, '#ffb52e'); x.fillStyle = g; x.fillText(w.text, 0, 0); x.restore(); return true; });
   }
 }
