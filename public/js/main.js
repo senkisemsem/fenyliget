@@ -9,6 +9,8 @@ const KEY = 'fenyliget-1';
 const save = Object.assign({ level: 1, stars: 0, lit: [], set: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
 save.set = Object.assign({ sound: true, music: true, vibrate: true }, save.set);
 const store = () => localStorage.setItem(KEY, JSON.stringify(save));
+// Induláskor nézzük meg, mert játék közben a böngészőlap is teljes képernyős.
+const alone = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone;
 let n = 0, tools = {}, left = {}, extra = 0, install = null;
 
 const view = new View($('#cv'), $('#stage'), {
@@ -38,7 +40,7 @@ const close = () => { $('#modal').hidden = true; view.paused = false; };
 
 // ---- Kert ----
 function home(just) {
-  close(); view.stop(); $('#game').hidden = true; $('#home').hidden = false; $('#stars').textContent = save.stars; $('#play').textContent = `Játék · ${save.level}. pálya`;
+  close(); view.stop(); unguard(); $('#game').hidden = true; $('#home').hidden = false; $('#stars').textContent = save.stars; $('#play').textContent = `Játék · ${save.level}. pálya`;
   const g = $('#garden'), next = PLACES.find((p) => !save.lit.includes(p[0])); g.innerHTML = '<div class="iso"><img class="isl" src="assets/island.webp" alt=""></div>'; const iso = g.firstElementChild;
   const fit = () => { const w = Math.min(g.clientWidth * 1.02, g.clientHeight * GARDEN.ratio * 1.32); iso.style.width = w + 'px'; iso.style.height = w / GARDEN.ratio + 'px'; }; fit(); onresize = fit;
   for (const id of GARDEN.order) { const [x, y, w, h] = GARDEN.items[id], d = document.createElement('div'); d.className = `it ${save.lit.includes(id) ? 'lit' : ''} ${just === id ? 'new' : ''} ${id === 'balloon' ? 'fl' : ''}`; d.style.cssText = `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`; d.innerHTML = `<img src="assets/g_${id}.webp" alt="">`; iso.append(d); }
@@ -74,7 +76,7 @@ function lose() {
 }
 const toggle = (k, t) => `<button class="row" role="switch" data-k="${k}" aria-checked="${save.set[k]}">${t}<span class="sw"></span></button>`;
 function settings(inGame) {
-  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), alone = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone;
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   modal(`<h2>${inGame ? 'Szünet' : 'Beállítások'}</h2>${toggle('sound', 'Hangok')}${toggle('music', 'Zene')}${toggle('vibrate', 'Rezgés')}${!alone && install ? '<div class="col"><button class="btn alt inst">Telepítés a telefonra</button></div>' : !alone && ios ? '<p>Telepítés: Safariban koppints a Megosztás gombra, majd a „Főképernyőhöz adás” sorra.</p>' : ''}<div class="col"><button class="btn main ok">${inGame ? 'Folytatás' : 'Rendben'}</button>${inGame ? '<button class="btn alt re">Újrakezdem</button>' : ''}</div>${inGame ? '<button class="link back">Vissza a kertbe</button>' : ''}`,
     { '.row': (b) => { const k = b.dataset.k; save.set[k] = !save.set[k]; b.setAttribute('aria-checked', save.set[k]); store(); audio.configure(save.set); }, '.ok': close, '.re': () => start(n), '.back': () => home(), '.inst': () => { install.prompt(); install = null; close(); } }, close);
 }
@@ -83,6 +85,29 @@ function levels() {
   modal(`<h2>Pályák</h2><p>Bármelyik teljesített pályát újra játszhatod.</p><div class="grid">${Array.from({ length: max }, (_, i) => `<button data-n="${i + 1}" ${i + 1 > save.level ? 'disabled' : ''} class="${getLevel(i + 1).hard ? 'hard' : ''} ${i + 1 === save.level ? 'cur' : ''}">${i + 1}</button>`).join('')}</div><div class="col"><button class="btn alt ok">Bezárás</button></div>`, { '.grid button': (b) => start(+b.dataset.n), '.ok': close }, close);
   $('.grid .cur')?.scrollIntoView({ block: 'center' });
 }
+// ---- Vissza gesztus (Android) ----
+// Pályán teljes képernyőre váltunk (ott a rendszer a szélről induló húzást a játéknak hagyja), és pár előzménybejegyzéssel fogjuk fel a „vissza” műveletet.
+// A Chrome csak érintés után fogad el új bejegyzést, ezért csak valódi érintésnél töltjük fel a tartalékot (különben a régieket is átugraná). iOS-en nem kell: ott épp az előzmény hozná be a visszahúzást.
+const ANDROID = /Android/.test(navigator.userAgent), SPARE = 10, depth = () => history.state?.d || 0;
+let unwinding = false;
+function guard(e) {
+  if (!ANDROID || !e.isTrusted || unwinding || ($('#game').hidden && $('#modal').hidden)) return;
+  for (let d = depth(); d < SPARE; d++) history.pushState({ d: d + 1 }, '');
+  if (!$('#game').hidden && !matchMedia('(display-mode: fullscreen)').matches) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+}
+function unguard() { if (depth() && !unwinding) { unwinding = true; history.go(-depth()); } }
+function back() {
+  const open = !$('#modal').hidden, playing = !$('#game').hidden;
+  if (!playing) { if (open) { close(); unguard(); } return; }
+  if (performance.now() - (view.edgeAt ?? -1e9) < 2500) { view.edgeAt = null; return; } // ez egy szélről indított csere volt
+  if (!open) { if (view.board.state === 'play') settings(true); return; }
+  const b = $('#modal .ok') || (view.board.state === 'play' && !$('#modal .more') && $('#modal .back')); if (b) b.click();
+}
+addEventListener('popstate', () => { if (unwinding) { if (!depth()) unwinding = false; return; } back(); });
+// Teljes képernyőn az első „vissza” csak abból lép ki, előzménylépés nélkül: ilyenkor is a szünet ablak jöjjön.
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !$('#game').hidden && $('#modal').hidden) back(); });
+addEventListener('pointerup', guard); addEventListener('click', guard);
+
 on('#play', () => start(save.level)); on('#openLevels', levels); on('#openSet', () => settings(false)); on('#pause', () => settings(true));
 
 addEventListener('pointerdown', () => audio.unlock(), { capture: true }); addEventListener('pointerup', () => audio.unlock(), { capture: true });

@@ -18,6 +18,8 @@ function glow(color) {
   return glowCache[color];
 }
 
+// Androidon beljebb húzzuk a táblát, hogy a szélső figurák a rendszer „vissza” sávján kívül essenek; iOS-en marad a teljes szélesség.
+const SIDE = /Android/.test(navigator.userAgent) ? 48 : 18;
 export class View {
   constructor(canvas, stage, hooks) {
     this.cv = canvas; this.x = canvas.getContext('2d'); this.stage = stage; this.hooks = hooks;
@@ -40,7 +42,7 @@ export class View {
     const b = this.board, r = this.stage.getBoundingClientRect(); if (!r.width) return;
     this.dpr = Math.min(devicePixelRatio || 1, 2.6);
     const W = innerWidth, H = innerHeight; this.cv.width = Math.round(W * this.dpr); this.cv.height = Math.round(H * this.dpr); this.W = W; this.H = H;
-    this.s = Math.floor(Math.min((r.width - 18) / b.w, (r.height - 18) / b.h, 74) * this.dpr) / this.dpr;
+    this.s = Math.floor(Math.min((r.width - SIDE) / b.w, (r.height - 18) / b.h, 74) * this.dpr) / this.dpr;
     this.ox = r.left + (r.width - this.s * b.w) / 2; this.oy = r.top + (r.height - this.s * b.h) / 2;
     this.spr = {}; this.drawBack();
   }
@@ -69,19 +71,27 @@ export class View {
     el.addEventListener('pointerdown', (e) => {
       if (!this.board || this.drag) return; e.preventDefault();
       if (this.board.state === 'won') { this.speed = 3; return; }
-      const q = cell(e); if (!q) { this.sel = null; return; }
+      let q = cell(e), out = false; if (!q && SIDE > 18 && !this.tool) { const x = Math.max(this.ox + 1, Math.min(this.ox + this.s * this.board.w - 1, e.clientX)); if (Math.abs(x - e.clientX) < 40) { q = cell({ clientX: x, clientY: e.clientY }); out = !!q; } } // a tábla melletti sávból is a szélső figurát fogjuk meg
+      if (!q) { this.sel = null; return; }
       this.idle = 0; this.hint = null;
       if (this.tool) { const t = this.tool; if (this.board.tool(t, q.c, q.r)) { this.tool = null; this.hooks.toolUsed(t); } return; }
-      this.drag = { ...q, x: e.clientX, y: e.clientY, id: e.pointerId };
+      this.drag = { ...q, out, x: e.clientX, y: e.clientY, id: e.pointerId };
       if (this.sel && Math.abs(this.sel.c - q.c) + Math.abs(this.sel.r - q.r) === 1) { this.act({ c: this.sel.c, r: this.sel.r, dc: q.c - this.sel.c, dr: q.r - this.sel.r }); this.sel = null; this.drag = null; } else this.sel = q;
     });
     el.addEventListener('pointermove', (e) => {
       const d = this.drag; if (!d || d.id !== e.pointerId || !this.board) return;
-      const dx = e.clientX - d.x, dy = e.clientY - d.y; if (Math.max(Math.abs(dx), Math.abs(dy)) < this.s * 0.32) return;
+      const dx = e.clientX - d.x, dy = e.clientY - d.y; d.dx = dx; d.dy = dy; if (Math.max(Math.abs(dx), Math.abs(dy)) < this.s * 0.32) return;
       const h = Math.abs(dx) > Math.abs(dy); this.act({ c: d.c, r: d.r, dc: h ? Math.sign(dx) : 0, dr: h ? 0 : Math.sign(dy) }); this.drag = null; this.sel = null;
     });
-    const up = (e) => { const d = this.drag; if (!d || d.id !== e.pointerId) return; this.drag = null; if (e.type === 'pointerup' && this.board) { const p = this.board.at(d.c, d.r).p; if (isSpecial(p)) { this.act({ c: d.c, r: d.r, tap: true }); this.sel = null; } } };
+    const up = (e) => { const d = this.drag; if (!d || d.id !== e.pointerId) return; this.drag = null; if (e.type === 'pointerup' && this.board && !d.out) { const p = this.board.at(d.c, d.r).p; if (isSpecial(p)) { this.act({ c: d.c, r: d.r, tap: true }); this.sel = null; } } if (e.type === 'pointercancel') this.cancelled(d); };
     addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  }
+  // Android a képernyő széléről induló húzást „vissza” gesztusnak veszi, és elveszi tőlünk az érintést: a cserét ilyenkor is végrehajtjuk.
+  cancelled(d) {
+    if (!this.board) return; if (d.out) { this.sel = null; return; } let { dx = 0, dy = 0 } = d; const edge = d.x < 48 ? 1 : d.x > this.W - 48 ? -1 : 0;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) { dx = edge; dy = 0; } if (!dx && !dy) return;
+    const h = Math.abs(dx) > Math.abs(dy); this.edgeAt = performance.now(); this.sel = null;
+    this.act({ c: d.c, r: d.r, dc: h ? Math.sign(dx) : 0, dr: h ? 0 : Math.sign(dy) });
   }
   // A mozgó figurára adott parancsot rövid ideig megjegyezzük, így gyors játéknál sem vész el érintés.
   act(a) { a.until = this.t + 0.28; this.want = a; this.tryAct(); }
