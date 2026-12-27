@@ -5,7 +5,7 @@ import { play } from './audio.js';
 import { glow, tex } from './glow.js';
 
 export const IMG = {};
-const NAMES = ['berry', 'dew', 'clover', 'moon', 'mushroom', 'pumpkin', 'beam', 'lantern', 'firefly', 'prism', 'acorn', 'bark1', 'bark2', 'bark3', 'stone1', 'stone2', 'hive', 'honey', 'web', 'moss1', 'moss2', 'star'];
+const NAMES = ['berry', 'dew', 'clover', 'moon', 'mushroom', 'pumpkin', 'beam', 'lantern', 'firefly', 'prism', 'acorn', 'bark1', 'bark2', 'bark3', 'stone2', 'hive', 'honey', 'web', 'moss1', 'moss2', 'star'];
 export const loadImages = () => Promise.all(NAMES.map((n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(); i.onerror = no; i.src = `assets/${n}.webp`; IMG[n] = i; })));
 const HUE = { berry: '#ff5c8a', dew: '#5cc8ff', clover: '#6bf07a', moon: '#ffd84a', mushroom: '#c07aff', pumpkin: '#ffa040' };
 const SPR = { bh: 'beam', bv: 'beam', ln: 'lantern', ff: 'firefly', pr: 'prism', sd: 'acorn' };
@@ -208,7 +208,7 @@ export class View {
       if (hint) { const u = Math.max(0, Math.sin((t - hint.t) * 4.2)) * 0.12, me = hint.c === q.c && hint.r === q.r, ot = !hint.tap && hint.c + hint.dc === q.c && hint.r + hint.dr === q.r; if (me || ot) { const d = me ? 1 : -1; if (!hint.tap) { X += hint.dc * d * u * s; Y += hint.dr * d * u * s; } k = 1 + u * 0.6; } }
       if (k > 0) this.drawPiece(x, p, X, Y, k, a); if (clip) x.restore(); if (q.web) x.drawImage(this.sprite('web'), this.ox + q.c * s, this.oy + q.r * s, s, s);
     }
-    for (const q of b.cells) if (q.block) { const n = q.block.type === 'bark' ? 'bark' + q.block.hp : q.block.type === 'stone' ? 'stone' + q.block.hp : 'hive'; let k = 1, r = 0; if (q._h) { const u = (t - q._h) / 0.3; if (u < 1) { k = 1 + Math.sin(u * Math.PI) * 0.13; r = Math.sin(u * 18) * 0.09 * (1 - u); } } x.save(); x.translate(this.px(q.c), this.py(q.r)); x.rotate(r); x.drawImage(this.sprite(n), -s * k / 2, -s * k / 2, s * k, s * k); x.restore(); }
+    for (const q of b.cells) if (q.block) { const n = q.block.type === 'bark' ? 'bark' + q.block.hp : q.block.type === 'stone' ? 'stone2' : 'hive'; let k = 1, r = 0; if (q._h) { const u = (t - q._h) / 0.3; if (u < 1) { k = 1 + Math.sin(u * Math.PI) * 0.13; r = Math.sin(u * 18) * 0.09 * (1 - u); } } x.save(); x.translate(this.px(q.c), this.py(q.r)); x.rotate(r); x.drawImage(this.sprite(n), -s * k / 2, -s * k / 2, s * k, s * k); x.restore(); }
     if (top) this.drawPiece(x, top, this.px(top.x), this.py(top.y), 1 + Math.sin(clamp((t - (top._sw ??= t)) / 0.17) * Math.PI) * 0.12); for (const q of b.cells) if (q.p && q.p.st !== 'swap') q.p._sw = undefined;
     this.dying = this.dying.filter((e) => {
       const u = (t - e.p._d) / (e.how === 'merge' ? 0.15 : 0.2); if (u >= 1 || e.how === 'fire' || e.how === 'seed') return false;

@@ -44,7 +44,7 @@ export class Board {
       const ch = level.map[r][c];
       const cell = { c, r, open: ch !== '#', p: null, block: null, web: 0, moss: 0, hold: 0 };
       if ('123'.includes(ch)) cell.block = { type: 'bark', hp: +ch };
-      if (ch === 's') cell.block = { type: 'stone', hp: 2 };
+      if (ch === 's') cell.block = { type: 'stone', hp: 1 };
       if (ch === 'h') cell.block = { type: 'hive', hp: 99 };
       if (ch === 'w') cell.web = 1;
       if (level.moss && cell.open) cell.moss = +level.moss[r][c] || 0;

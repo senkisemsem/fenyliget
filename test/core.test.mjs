@@ -43,7 +43,7 @@ test('láda, kő, pókháló és moha sérül', () => {
   const b = new Board(level({ map: [...open(8, 7), '1s.w....'], moss: [...open(8, 7), '..2.....'], goals: [['bark'], ['web'], ['moss']] }), 3);
   assert.deepEqual(b.goals.map((g) => g.n), [1, 1, 2]);
   b.beam(4, 7, true); run(b);
-  assert.equal(b.at(0, 7).block, null); assert.equal(b.at(1, 7).block.hp, 1); assert.equal(b.at(3, 7).web, 0);
+  assert.equal(b.at(0, 7).block, null); assert.equal(b.at(1, 7).block, null); assert.equal(b.at(3, 7).web, 0);
   assert.ok(b.at(2, 7).moss < 2);
 });
 test('akadály alatti üreg átlósan feltöltődik', () => {
@@ -78,4 +78,10 @@ test('játék közbeni gyors bevitel sem rontja el a táblát', () => {
     }
     run(b); assert.ok(full(b));
   }
+});
+
+test('a rúnakövet a sima párosítás nem, egyetlen erősítő viszont összetöri', () => {
+  const b = new Board({ map: ['.....', '.....', '..s..', '.....', '.....'], kinds: [0, 1, 2, 3], goals: [['stone']], moves: 9 }, 3), x = b.at(2, 2);
+  b.hurtBlock(x, false); assert.equal(x.block?.type, 'stone');
+  assert.ok(b.tool('hammer', 2, 2)); for (let i = 0; i < 80; i++) b.tick(1 / 40); assert.equal(x.block, null);
 });

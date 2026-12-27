@@ -4,6 +4,8 @@ import { Board } from '../public/js/core.js'; import { getLevel } from '../publi
 const N = 200, RUNS = 16, CAP = 90;
 function play(n, seed) {
   const b = new Board({ ...getLevel(n), moves: CAP }, seed * 1009 + n); let t = 0;
+  for (const x of b.cells) if (x.block?.type === 'stone') x.block.hp = 2; // szándékos: két találattal számolunk, hogy a rúnaköves pályák bőven kijöjjenek
+ 
   while (b.state === 'play' && t < 20000) {
     if (!b.busy() && b.moves > 0) { const m = b.findMoves(); let best = null; for (const q of m) { q.s += b.rand() * 2.5; if (!best || q.s > best.s) best = q; } if (best) best.tap ? b.tap(best.c, best.r) : b.swap(best.c, best.r, best.dc, best.dr); }
     b.tick(1 / 40); b.ev.length = 0; t++;
